@@ -10,6 +10,8 @@ import { glob } from 'glob'
 import { createPatch } from 'diff'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { JS_SYSTEM_PROMPT, PYTHON_SYSTEM_PROMPT, getAuditPrompt } from '../../apps/web/lib/prompts/index'
+
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
@@ -559,46 +561,6 @@ async function reportToDashboard(config, { repoName, issues, fixes, deployUrl })
   }
 }
 
-// ─── Audit flow ───────────────────────────────────────────────────────────────
-
-const AUDIT_SYSTEM_PROMPT = `You are a security auditor for web applications. Analyze this codebase and return a JSON security audit report.
-
-Return ONLY valid JSON in this exact format:
-{
-  "score": <number 0-100>,
-  "grade": "<A|B|C|D|F>",
-  "summary": "<2-3 sentence summary of security posture>",
-  "findings": [
-    {
-      "severity": "critical" | "warning" | "info",
-      "type": "<e.g. hardcoded-secret, no-auth, sql-injection, xss, insecure-config>",
-      "file": "<file path>",
-      "line": <line number or 0>,
-      "description": "<what the issue is>",
-      "fix": "<how to fix it>"
-    }
-  ]
-}
-
-Grading scale:
-- A (90-100): No critical issues, minimal warnings
-- B (70-89): No critical issues, some warnings
-- C (50-69): 1-2 critical issues
-- D (30-49): Multiple critical issues
-- F (0-29): Severe security problems
-
-Focus on:
-1. Hardcoded secrets/API keys in non-.env files
-2. Missing authentication on API routes
-3. SQL injection / NoSQL injection
-4. XSS vulnerabilities
-5. Insecure dependencies or configurations
-6. Missing rate limiting
-7. CORS misconfigurations
-8. Insecure data storage
-
-Return max 15 findings. Return ONLY valid JSON.`
-
 function gradeColor(grade) {
   const colors = { A: chalk.green, B: chalk.cyan, C: chalk.yellow, D: chalk.hex('#ff8c00'), F: chalk.red }
   return (colors[grade] || chalk.white)(grade)
@@ -648,13 +610,14 @@ async function runAudit({ json = false, reportToWeb = false } = {}) {
   const analyzeSpinner = ora({ text: chalk.dim('  Running security audit...') }).start()
   const code = bundleCode(fileMap)
 
+  const files = Object.keys(fileMap)
   let result
   try {
     const client = new Anthropic({ apiKey: config.anthropicKey })
     const message = await client.messages.create({
       model: 'claude-sonnet-4-20250514',
       max_tokens: 4096,
-      system: AUDIT_SYSTEM_PROMPT,
+      system: getAuditPrompt(files),
       messages: [{ role: 'user', content: `Audit this codebase (repo: ${repoName}):\n\n${code}` }],
     })
 
